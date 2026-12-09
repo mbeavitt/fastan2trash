@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# fastan2trash: run FasTAN on a genome and write a trash-py style monomer table.
+#
+# Usage: fastan2trash [-t threads] [-o outdir] [--adjacent-divergence] genome.fa[.gz]
+#
+# Needs FasTAN (github.com/thegenemyers/FASTAN) and FAtoGDB + ONEview
+# (github.com/thegenemyers/FASTGA) on the PATH, or set FASTAN, FATOGDB, ONEVIEW.
+set -euo pipefail
+
+usage() { sed -n '4p' "$0" | sed 's/^# //' >&2; exit 2; }
+threads=8; outdir=.; extra=()
+while (( $# )); do
+    case $1 in
+        -t) threads=$2; shift 2 ;;
+        -o) outdir=$2; shift 2 ;;
+        --adjacent-divergence|--keep-overlaps) extra+=("$1"); shift ;;
+        -h|--help) usage ;;
+        -*) echo "unknown option: $1" >&2; usage ;;
+        *) break ;;
+    esac
+done
+(( $# == 1 )) || usage
+fasta=$1
+[[ -f $fasta ]] || { echo "no such file: $fasta" >&2; exit 1; }
+
+FASTAN=${FASTAN:-FasTAN}; FATOGDB=${FATOGDB:-FAtoGDB}; ONEVIEW=${ONEVIEW:-ONEview}
+for tool in "$FASTAN" "$FATOGDB" "$ONEVIEW"; do
+    command -v "$tool" >/dev/null || { echo "not found: $tool (see README)" >&2; exit 1; }
+done
+here=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
+
+name=$(basename -- "$fasta"); name=${name%.gz}; name=${name%.*}
+mkdir -p "$outdir"
+prefix=$outdir/$name
+
+echo "[$(date +%T)] FAtoGDB" >&2
+"$FATOGDB" "$fasta" "$prefix.1gdb"
+echo "[$(date +%T)] FasTAN (mask + parse, $threads threads)" >&2
+"$FASTAN" -vmp -T"$threads" -o"$prefix" "$prefix.1gdb" 2> "$prefix.fastan.log"
+echo "[$(date +%T)] monomer table" >&2
+python3 "$here/fastan_to_trash.py" --oneview "$ONEVIEW" "${extra[@]}" \
+    "$prefix.1ano" "$fasta" "${prefix}_repeats_with_seq.csv"
+rm -f "$prefix.1gdb" "$outdir/.$name.bps"
+echo "[$(date +%T)] done: ${prefix}_repeats_with_seq.csv" >&2
